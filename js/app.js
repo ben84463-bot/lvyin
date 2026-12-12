@@ -8,7 +8,7 @@ import * as P from './plaza.js';
 import * as A from './alt.js';
 import * as SY from './sync.js';
 
-const VERSION = 'v1.8.1｜2026-12-12';
+const VERSION = 'v1.9.0｜2026-12-12';
 const SIG = `<div class="sig"><span class="sig-m">Made by Ben</span><span class="sig-v">旅印 ${VERSION}</span></div>`;
 // 在 Claude 裡直接開啟時（點連結即用），瀏覽器安全規則不允許對外連網，所以搜尋全世界、天氣、附近、詳細底圖改為完整版才有
 const IN_CLAUDE = !!window.claude || /claude/i.test(location.hostname) || /[?&]inclaude\b/.test(location.search);
@@ -33,7 +33,7 @@ const QUICK = [['爺爺', '👴', 'elder'], ['奶奶', '👵', 'elder'], ['外�
 const DEFAULT_CHECK = ['護照（效期 6 個月以上）', '簽證或電子入境許可', '機票與住宿確認信', '旅遊平安險', '外幣與信用卡', '網卡或漫遊', '充電器與轉接頭', '常備藥品', '孩子的外套與換洗衣物', '行動電源'];
 
 const S = { members: [], settings: { tiles: true, minRating: 4, minCount: 1000 }, trips: [], whs: [], whsById: new Map(), tw: [], cities: [], feats: [], regions: {}, tab: 'map', tripSeg: 'plan', badgeMember: 'all', layers: { mine: true, plan: true, whs: false, tw: false, city: false } };
-let map, countryLayer, tileLayer, L_whs, L_tw, L_city, L_mine, L_plan, miniMap;
+let L_labels, map, countryLayer, tileLayer = null, L_whs, L_tw, L_city, L_mine, L_plan, miniMap;
 
 // ---------- 共用 UI ----------
 function toast(msg, ms = 2400) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); }
@@ -145,7 +145,7 @@ function countryStyle(visited, planned) {
   return f => {
     const v = visited.has(f.properties._a2), p = planned.has(f.properties._a2), z = map ? map.getZoom() : 2, detail = S.settings.tiles && z >= 5;
     const n = S.vIdx?.cc.get(f.properties._a2)?.size || 0;
-    return { color: p && !v ? '#6CC4C9' : '#4A6C83', weight: p && !v ? 1.6 : 0.6, fillColor: v ? (rampOf(n) || '#F2B544') : '#34566E', fillOpacity: detail ? (v ? .45 : .3) : (v ? .95 : 1), opacity: detail ? .6 : 1 };
+    return { color: p && !v ? '#6CC4C9' : '#4A6C83', weight: p && !v ? 1.6 : 0.6, fillColor: v ? (rampOf(n) || '#F2B544') : '#34566E', fillOpacity: detail ? (tileLayer ? (v ? .32 : 0) : (v ? .45 : .3)) : (v ? .95 : 1), opacity: detail ? (tileLayer ? .35 : .6) : 1 };
   };
 }
 function initMap() {
@@ -153,19 +153,28 @@ function initMap() {
   map.attributionControl.setPrefix(false);
   S.feats.forEach(f => { f.properties = { ...(f.properties || {}), _a2: f.a2 }; });
   countryLayer = L.geoJSON({ type: 'FeatureCollection', features: S.feats }, { style: countryStyle(new Set(), new Set()), interactive: true, onEachFeature: (f, l) => l.on('click', e => { if (map.getZoom() < 5) countrySheet(f.a2); }) }).addTo(map);
-  tileLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', maxZoom: 19, attribution: '© OpenStreetMap © CARTO', referrerPolicy: 'no-referrer' });
+  L_labels = L.layerGroup().addTo(map);
   const cr = L.canvas({ padding: .5 });
   L_whs = L.layerGroup(S.whs.map(w => L.circleMarker([w.lat, w.lng], { renderer: cr, radius: 4, color: '#7F98A8', weight: 1.5, fillColor: '#E9EEF1', fillOpacity: 1 }).on('click', () => whsSheet(w))));
   L_tw = L.layerGroup(S.tw.map(t => L.circleMarker([t.lat, t.lng], { renderer: cr, radius: 7, color: '#0F2A3F', weight: 2, fillColor: '#7FD18B', fillOpacity: 1 }).on('click', () => curatedSheet(t, 'tw'))));
   L_city = L.layerGroup(S.cities.map(c => L.circleMarker([c.lat, c.lng], { renderer: cr, radius: 7, color: '#0F2A3F', weight: 2, fillColor: '#B79CFF', fillOpacity: 1 }).on('click', () => curatedSheet(c, 'city'))));
   L_mine = L.layerGroup(); L_plan = L.layerGroup();
-  map.on('zoomend', applyDetail);
+  map.on('zoomend', applyDetail); map.on('moveend', drawLabels);
   applyLayers(); drawMine();
 }
 function applyDetail() {
   const z = map.getZoom(), on = S.settings.tiles && z >= 5;
-  if (on && !map.hasLayer(tileLayer)) tileLayer.addTo(map).bringToBack();
-  if (!on && map.hasLayer(tileLayer)) map.removeLayer(tileLayer);
+  if (on && !tileLayer) makeBasemap().then(l => { if (l) { tileLayer = l; applyDetail(); } });
+  if (on && tileLayer && !map.hasLayer(tileLayer)) tileLayer.addTo(map);
+  if (!on && tileLayer && map.hasLayer(tileLayer)) map.removeLayer(tileLayer);
+  map.getContainer().classList.toggle('z6', z >= 6);
+  // 放大時自動顯示附近世界遺產與臺灣潛力點
+  const auto = z >= 6;
+  if (auto && !S.layers.whs && !map.hasLayer(L_whs)) { L_whs.addTo(map); S.autoWhs = true; }
+  if (!auto && S.autoWhs && !S.layers.whs && map.hasLayer(L_whs)) { map.removeLayer(L_whs); S.autoWhs = false; }
+  if (auto && !S.layers.tw && !map.hasLayer(L_tw)) { L_tw.addTo(map); S.autoTw = true; }
+  if (!auto && S.autoTw && !S.layers.tw && map.hasLayer(L_tw)) { map.removeLayer(L_tw); S.autoTw = false; }
+  drawLabels();
   drawCountries();
 }
 function drawCountries() {
@@ -182,10 +191,10 @@ function flagN(n) {
 function drawMine() {
   L_mine.clearLayers(); L_plan.clearLayers();
   S.vIdx = visitIndex();
-  for (const v of S.vIdx.place.values()) L.marker([v.s.lat, v.s.lng], { icon: flagN(v.trips.size) }).on('click', () => v.trips.size > 1 ? placeSheet(v) : spotSheet(v.t, v.s)).addTo(L_mine);
+  for (const v of S.vIdx.place.values()) L.marker([v.s.lat, v.s.lng], { icon: flagN(v.trips.size) }).bindTooltip(esc(v.s.name), { permanent: true, direction: 'right', offset: [18, -14], className: 'plabel' }).on('click', () => v.trips.size > 1 ? placeSheet(v) : spotSheet(v.t, v.s)).addTo(L_mine);
   for (const t of S.trips) for (const s of t.spots) {
     if (s.visited) continue;
-    else if (t.status !== 'done') L.circleMarker([s.lat, s.lng], { radius: 7, color: '#F4F7F8', weight: 2, fillColor: '#6CC4C9', fillOpacity: 1 }).on('click', () => spotSheet(t, s)).addTo(L_plan);
+    else if (t.status !== 'done') L.circleMarker([s.lat, s.lng], { radius: 7, color: '#F4F7F8', weight: 2, fillColor: '#6CC4C9', fillOpacity: 1 }).bindTooltip(esc(s.name), { permanent: true, direction: 'right', offset: [8, 0], className: 'plabel plan' }).on('click', () => spotSheet(t, s)).addTo(L_plan);
   }
   drawCountries(); refreshStats(); drawLegend();
 }
@@ -850,6 +859,57 @@ function gen3Sheet(t, d) {
   });
 }
 
+// ---------- 詳細底圖：OpenFreeMap 向量地圖，改成旅印的深藍配色與中文地名 ----------
+let _glLoad = null, _style = null, _baseFail = false;
+function loadGL() {
+  if (_glLoad) return _glLoad;
+  const add = (tag, attrs) => new Promise((res, rej) => { const e = document.createElement(tag); Object.assign(e, attrs); e.onload = res; e.onerror = rej; document.head.appendChild(e); });
+  _glLoad = Promise.all([add('link', { rel: 'stylesheet', href: 'vendor/maplibre-gl.css' }), add('script', { src: 'vendor/maplibre-gl.js' })])
+    .then(() => add('script', { src: 'vendor/leaflet-maplibre-gl.js' }));
+  return _glLoad;
+}
+function darkStyle(st) {
+  const zh = ['coalesce', ['get', 'name:zh-Hant'], ['get', 'name:zh'], ['get', 'name']];
+  for (const l of st.layers) {
+    const id = l.id.toLowerCase(), p = l.paint = l.paint || {};
+    if (l.type === 'background') p['background-color'] = '#1B3449';
+    else if (l.type === 'fill') {
+      p['fill-color'] = /water|ocean|lake|river/.test(id) ? '#0F2A3F' : /park|wood|grass|forest|landcover|green/.test(id) ? '#1D3D3A' : /building/.test(id) ? '#24425A' : '#1E3A50';
+      if ('fill-outline-color' in p) p['fill-outline-color'] = '#2A4A62';
+      if (/building/.test(id)) p['fill-opacity'] = .6;
+    } else if (l.type === 'fill-extrusion') { l.layout = { ...(l.layout || {}), visibility: 'none' }; }
+    else if (l.type === 'line') {
+      p['line-color'] = /water|river|stream|canal/.test(id) ? '#16384F' : /boundary|admin/.test(id) ? '#7E9AAD' : /rail/.test(id) ? '#33536A' : /motorway|trunk|primary|major/.test(id) ? '#56788F' : '#3A5A70';
+      if (/casing/.test(id)) p['line-color'] = '#132B3E';
+    } else if (l.type === 'symbol') {
+      if (l.layout && 'text-field' in l.layout) l.layout['text-field'] = zh;
+      p['text-color'] = /water|ocean|sea|lake/.test(id) ? '#7FA7C2' : /place|country|state|city|town|village/.test(id) ? '#E6EEF2' : '#B8C8D3';
+      p['text-halo-color'] = '#0B2133'; p['text-halo-width'] = 1.3;
+      if (/poi|shield|road_shield/.test(id)) l.layout = { ...(l.layout || {}), visibility: 'none' };
+    }
+  }
+  return st;
+}
+async function makeBasemap() {
+  if (!ONLINE || !S.settings.tiles || _baseFail) return null;
+  try {
+    await loadGL();
+    if (!_style) _style = darkStyle(await (await fetch('https://tiles.openfreemap.org/styles/positron', { referrerPolicy: 'no-referrer', credentials: 'omit' })).json());
+    return L.maplibreGL({ style: JSON.parse(JSON.stringify(_style)), interactive: false, attributionControl: false, localIdeographFontFamily: "'PingFang TC','Noto Sans TC','Microsoft JhengHei',sans-serif",
+      attribution: '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © OpenMapTiles © OpenStreetMap' });
+  } catch (e) { _baseFail = true; toast('詳細底圖暫時載入不了，請稍後再試', 3500); return null; }
+}
+// 放大到 8 級以上，直接在地圖上標出世界遺產與潛力點的名稱
+function drawLabels() {
+  if (!L_labels) return;
+  L_labels.clearLayers();
+  if (!map || map.getZoom() < 8) return;
+  const b = map.getBounds().pad(.1); let n = 0;
+  const lab = (lat, lng, name, cls) => { if (n++ > 80) return; L.marker([lat, lng], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'wlabel ' + cls, html: esc(name), iconSize: null, iconAnchor: [-8, 8] }) }).addTo(L_labels); };
+  if (map.hasLayer(L_whs)) for (const w of S.whs) if (b.contains([w.lat, w.lng])) lab(w.lat, w.lng, wName(w), 'w');
+  if (map.hasLayer(L_tw)) for (const t of S.tw) if (b.contains([t.lat, t.lng])) lab(t.lat, t.lng, t.name, 't');
+}
+
 const DAYC = ['#D2453A', '#2E86AB', '#E0A526', '#3BA55C', '#8E6AC8', '#E86A92', '#1A9E8F'];
 function drawMini(t, days) {
   killMini();
@@ -858,11 +918,14 @@ function drawMini(t, days) {
   miniMap = L.map(el, { zoomControl: false, attributionControl: true, worldCopyJump: true });
   if (all0.length) miniMap.fitBounds(all0, { padding: [28, 28], maxZoom: 13 }); else miniMap.setView([28, 121], 2);
   miniMap.attributionControl.setPrefix(false);
-  L.geoJSON({ type: 'FeatureCollection', features: S.feats }, { style: { color: '#4A6C83', weight: .6, fillColor: '#34566E', fillOpacity: 1 }, interactive: false }).addTo(miniMap);
-  if (S.settings.tiles) {
-    const tl = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', attribution: '© OpenStreetMap © CARTO', referrerPolicy: 'no-referrer' });
-    const upd = () => { const on = miniMap.getZoom() >= 5; if (on && !miniMap.hasLayer(tl)) tl.addTo(miniMap).bringToBack(); if (!on && miniMap.hasLayer(tl)) miniMap.removeLayer(tl); };
-    miniMap.on('zoomend', upd); upd();
+  miniMap._landLayer = L.geoJSON({ type: 'FeatureCollection', features: S.feats }, { style: { color: '#4A6C83', weight: .6, fillColor: '#34566E', fillOpacity: 1 }, interactive: false }).addTo(miniMap);
+  if (ONLINE && S.settings.tiles) {
+    const mm = miniMap, land = mm._landLayer;
+    makeBasemap().then(tl => {
+      if (!tl || mm !== miniMap) return;
+      const upd = () => { const on = mm.getZoom() >= 5; if (on && !mm.hasLayer(tl)) tl.addTo(mm); if (!on && mm.hasLayer(tl)) mm.removeLayer(tl); land && land.setStyle({ fillOpacity: on ? 0 : 1, opacity: on ? .3 : 1 }); };
+      mm.on('zoomend', upd); upd();
+    });
   }
   const all = [];
   days.forEach((ds, i) => {
@@ -1165,7 +1228,7 @@ async function renderSettings() {
     <h2>隱私與備份</h2>
     ${PRIVACY_HTML}
     <div class="panel small">
-      <p style="margin-top:0">${IN_CLAUDE ? '點開即用版完全不對外連網。' : '只有在你按下以下功能時才會連網，而且只送出關鍵字或座標，不會送出你的行程或照片：搜尋全世界地點（OpenStreetMap）、查天氣（Open-Meteo）、附近推薦與周邊找（OpenStreetMap，或你自己的 Google 金鑰）、放大地圖時的詳細底圖（CARTO）。'}</p>
+      <p style="margin-top:0">${IN_CLAUDE ? '點開即用版完全不對外連網。' : '只有在你按下以下功能時才會連網，而且只送出關鍵字或座標，不會送出你的行程或照片：搜尋全世界地點（OpenStreetMap）、查天氣（Open-Meteo）、附近推薦與周邊找（OpenStreetMap，或你自己的 Google 金鑰）、放大地圖時的詳細底圖（OpenFreeMap）。'}</p>
       <p style="margin-bottom:0">沒有帳號、沒有追蹤或統計程式。${est}</p>
     </div>
     ${ONLINE ? `<label class="check"><input type="checkbox" id="tl" ${st.tiles ? 'checked' : ''}><span>放大地圖時載入詳細底圖（連網）</span></label>` : '<p class="note">你現在用的是「點開即用版」：完全不連網。搜尋全世界、天氣、附近評價篩選、詳細底圖這四項，要放到 GitHub 的完整版才能用。</p>'}

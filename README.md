@@ -1,6 +1,6 @@
 # 旅印｜家庭旅遊世界地圖
 
-v1.8.1｜2026-12-12
+v1.9.0｜2026-12-12
 
 把全家去過的地方插成一張世界地圖：行前規劃、自動排路線、出發打勾與親子集章、完成插旗、精選照片、輸出 MP4。
 
@@ -11,7 +11,7 @@ v1.8.1｜2026-12-12
   - 搜尋全世界地點：OpenStreetMap Nominatim
   - 查天氣：Open-Meteo
   - 附近推薦：OpenStreetMap Overpass，或使用者自己的 Google Places API (New) 金鑰
-  - 放大地圖時的詳細底圖：CARTO（可在「家人」頁關閉）
+  - 放大地圖時的詳細底圖：OpenFreeMap（可在「家人與設定」關閉）
 - 世界遺產、臺灣潛力點、宜居城市、國界資料都內建在 `data/`，第一次開啟後可離線使用。
 
 ## 放到 GitHub Pages
@@ -41,4 +41,4 @@ v1.8.1｜2026-12-12
 
 ## 使用的開源元件
 
-Leaflet、topojson-client、exifr、mp4-muxer、world-atlas（皆為 MIT 或 ISC 授權），署名字型 Great Vibes（SIL OFL 1.1，見 vendor/sign-OFL.txt）。
+Leaflet、topojson-client、exifr、mp4-muxer、world-atlas（皆為 MIT 或 ISC 授權），署名字型 Great Vibes（SIL OFL 1.1，見 vendor/sign-OFL.txt），地圖引擎 MapLibre GL JS（BSD-3，見 vendor/maplibre-LICENSE.txt）與 maplibre-gl-leaflet。詳細底圖來自 OpenFreeMap（© OpenMapTiles © OpenStreetMap）。

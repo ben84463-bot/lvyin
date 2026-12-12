@@ -346,3 +346,12 @@ h1{text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere}
 .sheet h2:first-of-type{padding-right:40px}
 .full-x{display:none}
 .elder.full .full-x{display:grid;place-items:center;position:fixed;top:calc(var(--safe-t) + 12px);right:14px;width:44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;font-size:20px;font-weight:800}
+
+/* ===== v1.9 詳細底圖與標籤 ===== */
+.leaflet-tooltip.plabel{background:rgba(11,33,51,.88);color:#F4F7F8;border:0;border-radius:8px;padding:2px 7px;font:700 12px/1.4 var(--sans);box-shadow:0 2px 6px rgba(0,0,0,.35);white-space:nowrap}
+.leaflet-tooltip.plabel::before{display:none}
+.leaflet-tooltip.plabel.plan{color:#BFEFF1}
+.leaflet-container:not(.z6) .leaflet-tooltip.plabel{display:none}
+.wlabel{white-space:nowrap;font:600 11px/1.2 var(--sans);color:#E9EEF1;text-shadow:0 0 3px #0B2133,0 0 3px #0B2133}
+.wlabel.t{color:#A8E3B1}
+.maplibregl-canvas{outline:none}
