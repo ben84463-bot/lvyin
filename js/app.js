@@ -8,7 +8,7 @@ import * as P from './plaza.js';
 import * as A from './alt.js';
 import * as SY from './sync.js';
 
-const VERSION = 'v1.8.0｜2026-12-12';
+const VERSION = 'v1.8.1｜2026-12-12';
 const SIG = `<div class="sig"><span class="sig-m">Made by Ben</span><span class="sig-v">旅印 ${VERSION}</span></div>`;
 // 在 Claude 裡直接開啟時（點連結即用），瀏覽器安全規則不允許對外連網，所以搜尋全世界、天氣、附近、詳細底圖改為完整版才有
 const IN_CLAUDE = !!window.claude || /claude/i.test(location.hostname) || /[?&]inclaude\b/.test(location.search);
@@ -50,7 +50,8 @@ function askConfirm(msg, okText = '確定') {
   });
 }
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheetBody').innerHTML = ''; }
-$('#sheetWrap').addEventListener('click', e => { if (e.target.hasAttribute('data-close')) { closeSheet(); if (S.tab === 'trips' && S.openTrip && S.dirty) { S.dirty = false; openTrip(S.openTrip); } } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const f = $('.elder.full'); if (f) return f.classList.remove('full'); if (!$('#sheetWrap').hidden) closeSheet(); } });
+$('#sheetWrap').addEventListener('click', e => { if (e.target.closest('[data-close]')) { closeSheet(); if (S.tab === 'trips' && S.openTrip && S.dirty) { S.dirty = false; openTrip(S.openTrip); } } });
 const fmtDate = d => d ? d.replaceAll('-', '/') : '';
 const wName = w => w.zh || w.name;
 const tripDays = t => (t.start && t.end) ? Math.max(1, Math.round((new Date(t.end) - new Date(t.start)) / 864e5) + 1) : Math.max(1, Math.ceil(t.spots.length / 4));
@@ -1315,12 +1316,12 @@ function elderSheet(t) {
       $('#ecard', el).innerHTML = `<div class="e-day">第 ${cur} 天${date(cur) ? '｜' + date(cur) : ''}</div>
         <ol>${ds.map(s => `<li>${esc(s.name)}</li>`).join('') || '<li>這天還沒有安排</li>'}</ol>
         <div class="e-addr"><small>住宿地址（給司機或路人看）</small><p class="e-ph">${esc(p1)}</p><b>${esc(h.name || '（住宿名稱）')}</b><p>${esc(h.address || '（住宿地址）')}</p>${h.phone ? `<p>☎ ${esc(h.phone)}</p>` : ''}
-        <p class="e-help">${esc(p2)}</p>${c.name ? `<b>${esc(c.name)}</b>` : ''}</div>`;
+        <p class="e-help">${esc(p2)}</p>${c.name ? `<b>${esc(c.name)}</b>` : ''}</div><span class="full-x" aria-hidden="true">✕</span>`;
     };
     draw();
     $('#ed', el).onclick = e => { const b = e.target.closest('[data-d]'); if (!b) return; cur = +b.dataset.d; $$('#ed .chip', el).forEach(x => x.classList.toggle('on', x === b)); draw(); };
     $('#esv', el).onclick = async () => { const blob = await F.elderCardImage({ title: t.title, dayNo: cur, date: date(cur), spots: days[cur - 1], hotel: h, contact: c, cc }); saveFile(blob, `安心卡_第${cur}天.png`); };
-    $('#efs', el).onclick = () => { $('#ecard', el).classList.add('full'); toast('點畫面任一處結束全螢幕'); };
+    $('#efs', el).onclick = () => { $('#ecard', el).classList.add('full'); toast('點畫面任一處或右上 ✕ 結束全螢幕'); };
     $('#ecard', el).onclick = () => $('#ecard', el).classList.remove('full');
   });
 }

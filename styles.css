@@ -340,3 +340,9 @@ h1{text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere}
 .g3list span{grid-row:1/3;font-size:26px;align-self:center;text-align:center}
 .g3list b{font-size:16px}
 .g3list small{color:var(--muted);font-size:13px;line-height:1.4}
+
+/* 關閉按鈕 */
+.sheet-x{position:sticky;top:6px;float:right;margin:-14px -6px 0 0;width:36px;height:36px;border-radius:50%;background:#DDE5E8;color:var(--ink);font-size:16px;font-weight:800;display:grid;place-items:center;z-index:2}
+.sheet h2:first-of-type{padding-right:40px}
+.full-x{display:none}
+.elder.full .full-x{display:grid;place-items:center;position:fixed;top:calc(var(--safe-t) + 12px);right:14px;width:44px;height:44px;border-radius:50%;background:var(--ink);color:#fff;font-size:20px;font-weight:800}
