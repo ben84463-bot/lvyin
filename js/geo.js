@@ -165,3 +165,57 @@ export async function weather(s, start, end) {
   return { kind: `${ly.getFullYear()} 年同期實際天氣（參考）`, d: j.daily };
 }
 export const wxIcon = c => c == null ? '' : c <= 1 ? '☀️' : c <= 3 ? '⛅' : c <= 48 ? '🌫️' : c <= 67 ? '🌧️' : c <= 77 ? '❄️' : c <= 82 ? '🌦️' : c <= 86 ? '🌨️' : '⛈️';
+
+// ---------- 知名度（不需金鑰）：OpenStreetMap 有維基百科條目的地點 × 維基百科瀏覽人次 ----------
+const FAMOUS = {
+  poi: ['["tourism"~"^(attraction|museum|viewpoint|gallery|theme_park|zoo|aquarium)$"]', '["historic"~"^(castle|monument|memorial|archaeological_site|ruins|fort|palace)$"]', '["amenity"="place_of_worship"]["tourism"]', '["building"~"^(temple|shrine|cathedral|church)$"]["tourism"]'],
+  park: ['["leisure"~"^(park|garden|nature_reserve)$"]', '["boundary"="national_park"]', '["natural"~"^(peak|waterfall|beach|volcano|cave_entrance)$"]'],
+  indoor: ['["tourism"~"^(museum|gallery|aquarium)$"]'],
+  kids: ['["tourism"~"^(theme_park|zoo|aquarium)$"]', '["leisure"="water_park"]']
+};
+const wdCache = new Map(), pvCache = new Map();
+function months() {
+  const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - 1);
+  const end = d.toISOString().slice(0, 7).replace('-', '') + '01';
+  d.setUTCMonth(d.getUTCMonth() - 11);
+  return [d.toISOString().slice(0, 7).replace('-', '') + '01', end];
+}
+async function monthlyViews(wiki, title) {
+  const k = wiki + ':' + title; if (pvCache.has(k)) return pvCache.get(k);
+  const [a, b] = months();
+  let v = 0;
+  try {
+    const j = await getJSON(`https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/${wiki}.wikipedia/all-access/user/${encodeURIComponent(title.replace(/ /g, '_'))}/monthly/${a}/${b}`);
+    const it = j.items || []; v = it.length ? Math.round(it.reduce((s, x) => s + x.views, 0) / it.length) : 0;
+  } catch (e) { v = 0; }
+  pvCache.set(k, v); return v;
+}
+export async function famousNearby(s, radiusM, kind) {
+  const F = FAMOUS[kind] || FAMOUS.poi;
+  const body = F.map(f => `nwr(around:${radiusM},${s.lat},${s.lng})${f}["wikidata"];`).join('');
+  const j = await getJSON('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(`[out:json][timeout:25];(${body});out center tags 120;`), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+  const seen = new Map();
+  for (const e of j.elements) {
+    const q = e.tags?.wikidata, lat = e.lat || e.center?.lat, lng = e.lon || e.center?.lon;
+    if (!q || !lat || seen.has(q)) continue;
+    seen.set(q, { q, lat, lng, osmName: e.tags['name:zh-Hant'] || e.tags['name:zh-TW'] || e.tags['name:zh'] || e.tags.name || '' });
+  }
+  const ids = [...seen.keys()];
+  // 一次最多 50 筆：取中文名稱與有幾種語言的維基百科介紹
+  for (let i = 0; i < ids.length; i += 50) {
+    const need = ids.slice(i, i + 50).filter(q => !wdCache.has(q)); if (!need.length) continue;
+    const w = await getJSON(`https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*&props=sitelinks|labels&languages=zh-tw|zh-hant|zh|en&ids=${need.join('|')}`);
+    for (const [q, en] of Object.entries(w.entities || {})) {
+      const sl = en.sitelinks || {}, lb = en.labels || {};
+      const wikis = Object.keys(sl).filter(k => /wiki$/.test(k) && !/^(commons|species|wikidata|meta)wiki$/.test(k) && !/(voyage|quote|source|books|news|versity|tionary)$/.test(k));
+      wdCache.set(q, { zh: (lb['zh-tw'] || lb['zh-hant'] || lb.zh)?.value || '', en: lb.en?.value || '', langs: wikis.length, enT: sl.enwiki?.title || '', zhT: sl.zhwiki?.title || '' });
+    }
+  }
+  let list = ids.map(q => ({ ...seen.get(q), ...(wdCache.get(q) || { langs: 0 }) })).map(x => ({ q: x.q, lat: x.lat, lng: x.lng, name: x.zh || x.osmName || x.en, en: x.en, langs: x.langs, enT: x.enT, zhT: x.zhT, d: dist(s, x) }))
+    .filter(x => x.name && x.langs > 0).sort((a, b) => b.langs - a.langs).slice(0, 25);
+  // 前 25 名查過去 12 個月的英文維基百科平均每月瀏覽人次（沒有英文條目就用中文）
+  await Promise.all(list.map(async x => { x.views = x.enT ? await monthlyViews('en', x.enT) : x.zhT ? await monthlyViews('zh', x.zhT) : 0; x.vwiki = x.enT ? 'en' : x.zhT ? 'zh' : ''; }));
+  list.sort((a, b) => (b.views - a.views) || (b.langs - a.langs));
+  return list;
+}
+export const wikiUrl = x => x.zhT ? `https://zh.wikipedia.org/zh-tw/${encodeURIComponent(x.zhT)}` : x.enT ? `https://en.wikipedia.org/wiki/${encodeURIComponent(x.enT)}` : `https://www.wikidata.org/wiki/${x.q}`;

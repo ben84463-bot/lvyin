@@ -1,5 +1,5 @@
 // 離線快取：只快取本 App 自己的檔案；不攔截、不記錄任何對外查詢
-const CACHE = 'lvyin-v1.10.1';
+const CACHE = 'lvyin-v1.11.0';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/geo.js', 'js/photos.js', 'js/video.js', 'js/cards.js', 'js/family.js', 'js/plaza.js', 'js/alt.js', 'js/sync.js', 'data/whs_zh.json',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/topojson-client.min.js', 'vendor/exifr.js', 'vendor/mp4-muxer.js', 'vendor/sign.woff2',
   'data/whs.json', 'data/curated.json', 'data/countries.json', 'data/num2a2.json', 'data/regions.json', 'icons/icon-192.png', 'icons/icon-512.png'];

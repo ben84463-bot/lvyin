@@ -373,3 +373,13 @@ h1{text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere}
 .spot.sub{padding-left:14px}
 .nearof{display:block;font-size:11px;color:var(--muted)}
 .plabel.main{font-weight:700;color:#F2B544}
+/* 每頁右上角關閉鈕 */
+.page-x{position:sticky;top:0;float:right;margin:-8px -4px 8px 12px;width:40px;height:40px;border-radius:50%;background:#DDE5E8;color:var(--ink);font-size:17px;font-weight:800;display:grid;place-items:center;z-index:5;box-shadow:0 2px 8px rgba(15,42,63,.15)}
+.page-x:active{background:#C9D5DA}
+.keynote{display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin:10px 0;padding:12px 14px;border-radius:14px;background:#FFF6E0;border:1px solid #F2D58A;font-size:13px;line-height:1.5}
+.keynote b{font-size:14px;color:#6B4A00}
+.keysteps{margin:6px 0 4px;padding-left:20px;font-size:13px;line-height:1.6}
+.keysteps li{margin:2px 0}
+.res .rank{flex:none;width:24px;height:24px;border-radius:50%;background:var(--sea);color:#fff;font:700 12px/24px var(--sans);text-align:center;align-self:center}
+.res:nth-child(-n+3) .rank{background:var(--gold);color:var(--ink)}
+.keyhint{display:block;width:100%;margin-top:14px;padding:8px;font-size:12px;color:var(--muted);text-decoration:underline;background:none}

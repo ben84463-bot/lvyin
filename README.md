@@ -10,7 +10,7 @@ v1.9.0｜2026-12-12
 - 只有使用者按下以下功能時才會連網，送出的只有關鍵字或座標：
   - 搜尋全世界地點：OpenStreetMap Nominatim
   - 查天氣：Open-Meteo
-  - 附近推薦：OpenStreetMap Overpass，或使用者自己的 Google Places API (New) 金鑰
+  - 附近推薦與周邊知名度：OpenStreetMap Overpass + Wikidata + Wikimedia 瀏覽人次（只送出座標與地點名稱），或使用者自己的 Google Places API (New) 金鑰
   - 放大地圖時的詳細底圖：OpenFreeMap（可在「家人與設定」關閉）
 - 世界遺產、臺灣潛力點、宜居城市、國界資料都內建在 `data/`，第一次開啟後可離線使用。
 

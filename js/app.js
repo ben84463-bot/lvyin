@@ -8,7 +8,7 @@ import * as P from './plaza.js';
 import * as A from './alt.js';
 import * as SY from './sync.js';
 
-const VERSION = 'v1.10.1｜2026-12-12';
+const VERSION = 'v1.11.0｜2026-12-12';
 const SIG = `<div class="sig"><span class="sig-m">Made by Ben</span><span class="sig-v">旅印 ${VERSION}</span></div>`;
 // 在 Claude 裡直接開啟時（點連結即用），瀏覽器安全規則不允許對外連網，所以搜尋全世界、天氣、附近、詳細底圖改為完整版才有
 const IN_CLAUDE = !!window.claude || /claude/i.test(location.hostname) || /[?&]inclaude\b/.test(location.search);
@@ -50,7 +50,7 @@ function askConfirm(msg, okText = '確定') {
   });
 }
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheetBody').innerHTML = ''; }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { const f = $('.elder.full'); if (f) return f.classList.remove('full'); if (!$('#sheetWrap').hidden) closeSheet(); else if (S.picking) endPick(true); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const f = $('.elder.full'); if (f) return f.classList.remove('full'); if (!$('#sheetWrap').hidden) closeSheet(); else if (S.picking) endPick(true); else if (S.tab !== 'map') setTab('map'); } });
 $('#sheetWrap').addEventListener('click', e => { if (e.target.closest('[data-close]')) { closeSheet(); if (S.tab === 'trips' && S.openTrip && S.dirty) { S.dirty = false; openTrip(S.openTrip); } } });
 const fmtDate = d => d ? d.replaceAll('-', '/') : '';
 const wName = w => w.zh || w.name;
@@ -410,9 +410,18 @@ function pickCand(c) {
     const add = async main => {
       const sp = { name: $('#pcn', el).value.trim() || '我的地點', lat: c.lat, lng: c.lng, type: c.type, ref: c.ref, cat: c.cat };
       if (main) sp.main = true;
+      const before = p.t.spots.length;
       const ok = p.around ? await addAround(p.t, p.around, sp) : await addSpot(p.t, sp);
       if (ok !== false) { p.n++; pickBar(); }
       if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
+      const ns = p.t.spots.length > before ? p.t.spots.find(x => x.main && x.lat === sp.lat && x.lng === sp.lng) : null;
+      if (main && ns) openSheet(`<h2>★ ${esc(ns.name)}</h2><p class="sub">已設為主要地點。要接著找它附近的高評價景點、餐廳嗎？</p>
+        <button class="btn seal-btn" id="fa" style="width:100%;margin-top:12px">⭐ 找附近高評價地點</button>
+        <button class="btn ghost" id="fc" style="width:100%;margin-top:8px">繼續在地圖上點選主要地點</button>`, el2 => {
+        $('#fa', el2).onclick = () => { endPick(false); aroundSheet(p.t, ns.id); };
+        $('#fc', el2).onclick = () => closeSheet();
+      });
+      if (main && ns) $('#toast')?.classList.remove('show');
     };
     if ($('#pcA', el)) $('#pcA', el).onclick = () => add(false);
     if ($('#pcM', el)) { $('#pcM', el).onclick = () => add(true); $('#pcN', el).onclick = () => add(false); }
@@ -444,6 +453,8 @@ async function addAround(t, m, sp) {
   t.spots.splice(i + 1, 0, s); await saveTrip(t); drawMine(); closeSheet();
   toast(`已加入「${m.name}」周邊`); return true;
 }
+const FAMOUS_K = new Set(['poi', 'kids', 'park', 'indoor']);
+const fmtViews = v => v >= 10000 ? (v / 10000).toFixed(v >= 100000 ? 0 : 1) + ' 萬人次' : v.toLocaleString() + ' 人次';
 const AROUND = [
   ['poi', '🏞️ 景點', ['tourist_attraction'], 'poi', '景點', 90],
   ['food', '🍜 餐廳', ['restaurant'], 'food', '餐廳', 60],
@@ -452,11 +463,15 @@ const AROUND = [
   ['indoor', '🏛️ 室內', ['museum', 'art_gallery', 'aquarium'], 'indoor', '博物館', 90],
   ['cafe', '☕ 咖啡', ['cafe'], 'cafe', '咖啡廳', 40]
 ];
+function goKey() {
+  endPick(false); closeSheet(); setTab('settings');
+  setTimeout(() => { const k = $('#gk'); if (k) { k.scrollIntoView({ block: 'center' }); k.focus(); } }, 200);
+}
 function aroundSheet(t, mid) {
   const mains = t.spots.filter(s => s.main);
   if (!mains.length) return openSheet(`<h2>先選主要地點</h2><p class="sub">主要地點是這趟一定要去的地方（例如世界遺產、主題樂園）。選好後，再以它為中心找周邊的景點、餐廳和公園。</p>
     <button class="btn seal-btn" id="go" style="width:100%;margin-top:12px">🗺️ 到地圖上點選主要地點</button>`, el => $('#go', el).onclick = () => mapPick(t, { main: true }));
-  const o = S.aroundOpt = S.aroundOpt || { km: 3, kind: 'poi' };
+  const o = S.aroundOpt = S.aroundOpt || { km: 5, kind: 'poi' };
   const m = mains.find(s => s.id === mid) || mains[0];
   const kd = AROUND.find(k => k[0] === o.kind);
   const st = S.settings, inTrip = x => t.spots.some(s => Math.abs(s.lat - x.lat) < 1e-4 && Math.abs(s.lng - x.lng) < 1e-4);
@@ -471,10 +486,15 @@ function aroundSheet(t, mid) {
     <h3>找附近的</h3>
     <div class="chips" id="ak">${AROUND.map(k => `<button class="chip ${k[0] === o.kind ? 'on' : ''}" data-k="${k[0]}">${k[1]}</button>`).join('')}</div>
     <div class="chips" id="ar" style="margin-top:6px">${[1, 3, 5, 10].map(v => `<button class="chip ${o.km === v ? 'on' : ''}" data-r="${v}">${v} 公里內</button>`).join('')}</div>
-    ${ONLINE ? `<p class="small muted">${st.gkey ? `用你的 Google 金鑰，只列出 ${st.minRating} 星以上、${st.minCount} 則以上評價。` : '尚未設定 Google 金鑰：先用 OpenStreetMap 列出名稱（沒有評價）。'}</p>
-      <button class="btn seal-btn" id="af" style="width:100%">搜尋${esc(kd[4])}（連網）</button>` : '<p class="small muted">點開即用版不能連網查詢，可到 Google 地圖看評價，找到後用上面的「在地圖上點選」加入。</p>'}
-    <a class="btn ghost small" style="width:100%;margin-top:8px" href="${G.gmapsSearch(kd[4], m)}" target="_blank" rel="noopener noreferrer">在 Google 地圖看${esc(kd[4])}評價</a>
-    <div id="al" style="margin-top:8px"></div>`, el => {
+    ${ONLINE ? (st.gkey ? `<p class="small muted">Google 評價：只列出 ${st.minRating} 星以上、${st.minCount.toLocaleString()} 則以上評價，依星等排序。</p>
+      <button class="btn seal-btn" id="af" style="width:100%">重新搜尋${esc(kd[4])}</button>`
+      : FAMOUS_K.has(kd[0]) ? `<p class="small muted">依<b>知名度</b>排序：只列有維基百科條目的地點，用過去一年每月有多少人在維基百科查它來排名（這不是星等評價）。</p>
+      <button class="btn ghost" id="af" style="width:100%">重新整理知名${esc(kd[4])}</button>`
+      : `<div class="keynote"><b>${esc(kd[4])}多半沒有維基百科條目，沒辦法用知名度排序</b><span>按下面按鈕，用 Google 地圖看附近${esc(kd[4])}的星等與評論數，挑好後回來用「在地圖上點選」加入。</span></div>`)
+      : `<div class="keynote"><b>⭐ 這個「點開即用版」不能連網，無法查評價</b><span>請用放在 GitHub 的完整版，並設定 Google 金鑰，就會自動列出 4 星以上、千則評價的地點。現在可先到 Google 地圖看評價，再用上面的「在地圖上點選」加入。</span></div>`}
+    <a class="btn ${ONLINE && !st.gkey && !FAMOUS_K.has(kd[0]) ? 'seal-btn' : 'ghost small'}" style="width:100%;margin-top:8px" href="${G.gmapsSearch(kd[4], m)}" target="_blank" rel="noopener noreferrer">在 Google 地圖看附近${esc(kd[4])}評價</a>
+    <div id="al" style="margin-top:8px"></div>
+    ${ONLINE && !st.gkey ? '<button class="keyhint">想直接看到星等？可以設定 Google 金鑰（選用）</button>' : ''}`, el => {
     const re = () => aroundSheet(t, m.id);
     $('#am', el).onclick = e => { const b = e.target.closest('[data-m]'); if (b) aroundSheet(t, b.dataset.m); };
     $('#ak', el).onclick = e => { const b = e.target.closest('[data-k]'); if (b) { o.kind = b.dataset.k; re(); } };
@@ -487,13 +507,19 @@ function aroundSheet(t, mid) {
     if ($('#af', el)) $('#af', el).onclick = async () => {
       const al = $('#al', el); al.innerHTML = '<p class="small muted">搜尋中…</p>';
       try {
-        const r = st.gkey ? await G.googleNearby(st.gkey, m, o.km * 1000, kd[2], st.minRating, st.minCount) : await G.overpassNearby(m, o.km * 1000, kd[3]);
+        if (!st.gkey) al.innerHTML = '<p class="small muted">查詢知名度中…（OpenStreetMap、維基百科，只送出座標與地點名稱）</p>';
+        const r = st.gkey ? await G.googleNearby(st.gkey, m, o.km * 1000, kd[2], st.minRating, st.minCount) : await G.famousNearby(m, o.km * 1000, kd[0]);
         const list = r.filter(x => !inTrip(x)).slice(0, 20); el._res = list;
-        al.innerHTML = list.map((x, i) => `<div class="res"><span class="grow"><span class="t">${esc(x.name)}</span><br><span class="small muted">${x.rating ? `★ ${x.rating}（${x.count.toLocaleString()} 則）｜` : ''}距離 ${G.fmtKm(x.d)}</span></span>
-          <span class="row" style="flex-wrap:nowrap"><a class="btn ghost small" href="${x.url || G.gmapsSearch(x.name, x)}" target="_blank" rel="noopener noreferrer">看</a><button class="btn small seal-btn" data-f="${i}">加入</button></span></div>`).join('')
-          || `<p class="small muted">${o.km} 公里內沒有符合條件的${esc(kd[4])}，試試放大距離${st.gkey ? '，或到設定調低評價門檻' : ''}。</p>`;
-      } catch (err) { al.innerHTML = `<p class="small muted">查詢失敗${st.gkey ? '（請確認 Google 金鑰已啟用 Places API (New)）' : ''}，請確認網路後再試一次。</p>`; }
+        const fame = x => x.views ? `🔥 每月約 ${fmtViews(x.views)}查詢｜` : '';
+        al.innerHTML = list.map((x, i) => `<div class="res"><span class="rank">${i + 1}</span><span class="grow"><span class="t">${esc(x.name)}</span><br><span class="small muted">${x.rating ? `★ ${x.rating}（${x.count.toLocaleString()} 則）｜` : fame(x)}${x.langs ? `${x.langs} 種語言介紹｜` : ''}距離 ${G.fmtKm(x.d)}</span></span>
+          <span class="row" style="flex-wrap:nowrap"><a class="btn ghost small" href="${x.url || G.gmapsSearch(x.name, x)}" target="_blank" rel="noopener noreferrer" title="在 Google 地圖看評價">評價</a><button class="btn small seal-btn" data-f="${i}">加入</button></span></div>`).join('')
+          + (list.length && !st.gkey ? '<p class="small muted">「評價」會打開 Google 地圖，可以看到這個地點的星等與評論數。</p>' : '')
+          || `<p class="small muted">${o.km} 公里內沒有${st.gkey ? '符合條件' : '有維基百科條目'}的${esc(kd[4])}，試試放大距離${st.gkey ? '，或到設定調低評價門檻' : ''}。</p>`;
+      } catch (err) { al.innerHTML = `<p class="small muted">查詢失敗${st.gkey ? `（${esc(String(err.message || '').slice(0, 60))}）。請確認金鑰已啟用 Places API (New)、已綁定帳單，且網站限制有加入 ${esc(location.origin)}/*` : `（${esc(String(err.message || '').slice(0, 40))}）。OpenStreetMap 查詢服務偶爾忙碌，請過一分鐘再按「重新整理」`}。</p>`; }
     };
+    if ($('#gokey', el)) $('#gokey', el).onclick = goKey;
+    if (ONLINE && $('#af', el)) $('#af', el).click();
+    if (!st.gkey && ONLINE) { const k = el.querySelector('.keyhint'); if (k) k.onclick = goKey; }
   });
 }
 const resRow = (r, i) => `<div class="res"><span class="grow"><span class="t">${esc(r.name)}</span><br><span class="small muted">${esc((r.sub || '').slice(0, 70))}</span></span>
@@ -1415,13 +1441,14 @@ async function renderSettings() {
     <h2>隱私與備份</h2>
     ${PRIVACY_HTML}
     <div class="panel small">
-      <p style="margin-top:0">${IN_CLAUDE ? '點開即用版完全不對外連網。' : '只有在你按下以下功能時才會連網，而且只送出關鍵字或座標，不會送出你的行程或照片：搜尋全世界地點（OpenStreetMap）、查天氣（Open-Meteo）、附近推薦與周邊找（OpenStreetMap，或你自己的 Google 金鑰）、放大地圖時的詳細底圖（OpenFreeMap）。'}</p>
+      <p style="margin-top:0">${IN_CLAUDE ? '點開即用版完全不對外連網。' : '只有在你按下以下功能時才會連網，而且只送出關鍵字或座標，不會送出你的行程或照片：搜尋全世界地點（OpenStreetMap）、查天氣（Open-Meteo）、附近推薦與周邊找（OpenStreetMap、維基百科的知名度資料，或你自己的 Google 金鑰）、放大地圖時的詳細底圖（OpenFreeMap）。'}</p>
       <p style="margin-bottom:0">沒有帳號、沒有追蹤或統計程式。${est}</p>
     </div>
     ${ONLINE ? `<label class="check"><input type="checkbox" id="tl" ${st.tiles ? 'checked' : ''}><span>放大地圖時載入詳細底圖（連網）</span></label>` : '<p class="note">你現在用的是「點開即用版」：完全不連網。搜尋全世界、天氣、附近評價篩選、詳細底圖這四項，要放到 GitHub 的完整版才能用。</p>'}
     ${ONLINE ? `<h2>附近推薦（Google）</h2>
     <div class="panel">
       <p class="small muted" style="margin-top:0">要依「4 星以上、1000 則以上評價」篩選，需要你自己的 Google Maps Platform 金鑰，並啟用 Places API (New)。金鑰只存在這支手機。建議在 Google Cloud 設定金鑰只允許你的網站網址使用。</p>
+      <ol class="keysteps"><li>到 console.cloud.google.com 建立專案，並綁定帳單（需要信用卡；Google 每月有免費額度）。</li><li>在「API 和服務」啟用 <b>Places API (New)</b>。</li><li>到「憑證」建立 API 金鑰，在「應用程式限制」選「網站」，加入 <b>${esc(location.origin)}/*</b>；「API 限制」只勾 Places API (New)。</li><li>複製金鑰貼到下面，按儲存。</li></ol>
       <label class="f" for="gk">API 金鑰</label><input class="inp" id="gk" type="password" value="${esc(st.gkey || '')}" placeholder="尚未設定" autocomplete="off">
       <div class="row"><div class="grow"><label class="f" for="mr">最低星等</label><input class="inp" id="mr" type="number" step="0.1" min="0" max="5" value="${st.minRating}"></div>
       <div class="grow"><label class="f" for="mc">最少評價數</label><input class="inp" id="mc" type="number" step="100" min="0" value="${st.minCount}"></div></div>
@@ -1663,6 +1690,13 @@ function setTab(tab) {
   if (tab === 'settings') renderSettings();
   if (onMap) setTimeout(() => map.invalidateSize(), 50);
   const pg = $('#page-' + tab); if (pg) pg.scrollTop = 0;
+}
+// 每一頁右上角都有 ✕，點了回到地圖（頁面重畫後自動補上）
+for (const k of ['trips', 'plaza', 'album', 'badges', 'settings']) {
+  const pg = $('#page-' + k);
+  const put = () => { if (!pg.querySelector(':scope > .page-x')) pg.insertAdjacentHTML('afterbegin', '<button class="page-x" aria-label="關閉，回到地圖">✕</button>'); };
+  new MutationObserver(put).observe(pg, { childList: true }); put();
+  pg.addEventListener('click', e => { if (e.target.closest('.page-x')) setTab('map'); });
 }
 $('#tabbar').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); };
 $('#statsBtn').onclick = () => setTab('badges');
