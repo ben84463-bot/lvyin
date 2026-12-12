@@ -8,7 +8,7 @@ import * as P from './plaza.js';
 import * as A from './alt.js';
 import * as SY from './sync.js';
 
-const VERSION = 'v1.9.0｜2026-12-12';
+const VERSION = 'v1.10.1｜2026-12-12';
 const SIG = `<div class="sig"><span class="sig-m">Made by Ben</span><span class="sig-v">旅印 ${VERSION}</span></div>`;
 // 在 Claude 裡直接開啟時（點連結即用），瀏覽器安全規則不允許對外連網，所以搜尋全世界、天氣、附近、詳細底圖改為完整版才有
 const IN_CLAUDE = !!window.claude || /claude/i.test(location.hostname) || /[?&]inclaude\b/.test(location.search);
@@ -50,7 +50,7 @@ function askConfirm(msg, okText = '確定') {
   });
 }
 function closeSheet() { $('#sheetWrap').hidden = true; $('#sheetBody').innerHTML = ''; }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { const f = $('.elder.full'); if (f) return f.classList.remove('full'); if (!$('#sheetWrap').hidden) closeSheet(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const f = $('.elder.full'); if (f) return f.classList.remove('full'); if (!$('#sheetWrap').hidden) closeSheet(); else if (S.picking) endPick(true); } });
 $('#sheetWrap').addEventListener('click', e => { if (e.target.closest('[data-close]')) { closeSheet(); if (S.tab === 'trips' && S.openTrip && S.dirty) { S.dirty = false; openTrip(S.openTrip); } } });
 const fmtDate = d => d ? d.replaceAll('-', '/') : '';
 const wName = w => w.zh || w.name;
@@ -152,14 +152,14 @@ function initMap() {
   map = L.map('map', { zoomControl: false, worldCopyJump: true, minZoom: 2, maxZoom: 18, preferCanvas: true, attributionControl: true, zoomSnap: .5 }).setView([28, 121], 2.5);
   map.attributionControl.setPrefix(false);
   S.feats.forEach(f => { f.properties = { ...(f.properties || {}), _a2: f.a2 }; });
-  countryLayer = L.geoJSON({ type: 'FeatureCollection', features: S.feats }, { style: countryStyle(new Set(), new Set()), interactive: true, onEachFeature: (f, l) => l.on('click', e => { if (map.getZoom() < 5) countrySheet(f.a2); }) }).addTo(map);
+  countryLayer = L.geoJSON({ type: 'FeatureCollection', features: S.feats }, { style: countryStyle(new Set(), new Set()), interactive: true, onEachFeature: (f, l) => l.on('click', e => { if (!S.picking && map.getZoom() < 5) countrySheet(f.a2); }) }).addTo(map);
   L_labels = L.layerGroup().addTo(map);
-  const cr = L.canvas({ padding: .5 });
-  L_whs = L.layerGroup(S.whs.map(w => L.circleMarker([w.lat, w.lng], { renderer: cr, radius: 4, color: '#7F98A8', weight: 1.5, fillColor: '#E9EEF1', fillOpacity: 1 }).on('click', () => whsSheet(w))));
-  L_tw = L.layerGroup(S.tw.map(t => L.circleMarker([t.lat, t.lng], { renderer: cr, radius: 7, color: '#0F2A3F', weight: 2, fillColor: '#7FD18B', fillOpacity: 1 }).on('click', () => curatedSheet(t, 'tw'))));
-  L_city = L.layerGroup(S.cities.map(c => L.circleMarker([c.lat, c.lng], { renderer: cr, radius: 7, color: '#0F2A3F', weight: 2, fillColor: '#B79CFF', fillOpacity: 1 }).on('click', () => curatedSheet(c, 'city'))));
+  const cr = L.canvas({ padding: .5, tolerance: 14 });
+  L_whs = L.layerGroup(S.whs.map(w => L.circleMarker([w.lat, w.lng], { renderer: cr, radius: 4, color: '#7F98A8', weight: 1.5, fillColor: '#E9EEF1', fillOpacity: 1 }).on('click', () => (S.hitAt = Date.now()) && S.picking ? pickCand({ name: wName(w), sub: '世界遺產｜' + w.ccs.map(G.ccName).join('、'), lat: w.lat, lng: w.lng, type: 'whs', ref: w.id, cat: w.cat }) : whsSheet(w))));
+  L_tw = L.layerGroup(S.tw.map(t => L.circleMarker([t.lat, t.lng], { renderer: cr, radius: 7, color: '#0F2A3F', weight: 2, fillColor: '#7FD18B', fillOpacity: 1 }).on('click', () => (S.hitAt = Date.now()) && S.picking ? pickCand({ name: t.name, sub: '臺灣潛力點', lat: t.lat, lng: t.lng, type: 'tw', ref: t.id, cat: t.cat }) : curatedSheet(t, 'tw'))));
+  L_city = L.layerGroup(S.cities.map(c => L.circleMarker([c.lat, c.lng], { renderer: cr, radius: 7, color: '#0F2A3F', weight: 2, fillColor: '#B79CFF', fillOpacity: 1 }).on('click', () => (S.hitAt = Date.now()) && S.picking ? pickCand({ name: c.name, sub: '宜居城市', lat: c.lat, lng: c.lng, type: 'city', ref: c.id, cat: 'city' }) : curatedSheet(c, 'city'))));
   L_mine = L.layerGroup(); L_plan = L.layerGroup();
-  map.on('zoomend', applyDetail); map.on('moveend', drawLabels);
+  map.on('zoomend', applyDetail); map.on('moveend', drawLabels); map.on('click', onMapPick);
   applyLayers(); drawMine();
 }
 function applyDetail() {
@@ -168,6 +168,8 @@ function applyDetail() {
   if (on && tileLayer && !map.hasLayer(tileLayer)) tileLayer.addTo(map);
   if (!on && tileLayer && map.hasLayer(tileLayer)) map.removeLayer(tileLayer);
   map.getContainer().classList.toggle('z6', z >= 6);
+  const rw = z >= 8 ? 8 : z >= 6 ? 6 : 4;
+  if (S.rw !== rw) { S.rw = rw; L_whs.eachLayer(l => l.setRadius(rw)); L_tw.eachLayer(l => l.setRadius(rw + 2)); L_city.eachLayer(l => l.setRadius(rw + 2)); }
   // 放大時自動顯示附近世界遺產與臺灣潛力點
   const auto = z >= 6;
   if (auto && !S.layers.whs && !map.hasLayer(L_whs)) { L_whs.addTo(map); S.autoWhs = true; }
@@ -191,10 +193,10 @@ function flagN(n) {
 function drawMine() {
   L_mine.clearLayers(); L_plan.clearLayers();
   S.vIdx = visitIndex();
-  for (const v of S.vIdx.place.values()) L.marker([v.s.lat, v.s.lng], { icon: flagN(v.trips.size) }).bindTooltip(esc(v.s.name), { permanent: true, direction: 'right', offset: [18, -14], className: 'plabel' }).on('click', () => v.trips.size > 1 ? placeSheet(v) : spotSheet(v.t, v.s)).addTo(L_mine);
+  for (const v of S.vIdx.place.values()) L.marker([v.s.lat, v.s.lng], { icon: flagN(v.trips.size) }).bindTooltip(esc(v.s.name), { permanent: true, direction: 'right', offset: [18, -14], className: 'plabel', interactive: true }).on('click', () => (S.hitAt = Date.now()) && S.picking ? pickCand({ name: v.s.name, sub: '去過的地方', lat: v.s.lat, lng: v.s.lng, type: v.s.type, ref: v.s.ref, cat: v.s.cat }) : v.trips.size > 1 ? placeSheet(v) : spotSheet(v.t, v.s)).addTo(L_mine);
   for (const t of S.trips) for (const s of t.spots) {
     if (s.visited) continue;
-    else if (t.status !== 'done') L.circleMarker([s.lat, s.lng], { radius: 7, color: '#F4F7F8', weight: 2, fillColor: '#6CC4C9', fillOpacity: 1 }).bindTooltip(esc(s.name), { permanent: true, direction: 'right', offset: [8, 0], className: 'plabel plan' }).on('click', () => spotSheet(t, s)).addTo(L_plan);
+    else if (t.status !== 'done') L.circleMarker([s.lat, s.lng], s.main ? { radius: 9, color: '#F2B544', weight: 3, fillColor: '#6CC4C9', fillOpacity: 1 } : { radius: 7, color: '#F4F7F8', weight: 2, fillColor: '#6CC4C9', fillOpacity: 1 }).bindTooltip((s.main ? '★ ' : '') + esc(s.name), { permanent: true, direction: 'right', offset: [8, 0], className: 'plabel plan' + (s.main ? ' main' : ''), interactive: true }).on('click', () => (S.hitAt = Date.now()) && S.picking ? pickExisting(t, s) : spotSheet(t, s)).addTo(L_plan);
   }
   drawCountries(); refreshStats(); drawLegend();
 }
@@ -218,7 +220,7 @@ function applyLayers() {
 $('#layers').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const k = b.dataset.layer; S.layers[k] = !S.layers[k]; applyLayers();
-  if (k === 'tw' && S.layers.tw) map.flyTo([23.7, 120.9], 7);
+  if (k === 'tw' && S.layers.tw) map.flyTo([23.7, 120.9], 7, { duration: 1 });
   if (k === 'whs' && S.layers.whs) toast(`共 ${S.whs.length} 處世界遺產，點圓點看介紹`);
 });
 
@@ -244,7 +246,7 @@ function whsSheet(w) {
       <a class="btn ghost" href="https://whc.unesco.org/en/list/${w.id}" target="_blank" rel="noopener noreferrer">UNESCO 介紹</a>
     </div>
     <p class="note">${w.zh ? '中文為本 App 的參考譯名，正式名稱以 UNESCO 英文為準。' : '目前只有 UNESCO 官方英文名稱。'}資料為 2026 年第 48 屆世界遺產委員會後的 ${S.whs.length} 處清單。</p>`,
-    el => { $('#addIt', el).onclick = () => pickTrip({ name: wName(w), lat: w.lat, lng: w.lng, type: 'whs', ref: w.id, cat: w.cat }); map.flyTo([w.lat, w.lng], Math.max(map.getZoom(), 6)); });
+    el => { $('#addIt', el).onclick = () => pickTrip({ name: wName(w), lat: w.lat, lng: w.lng, type: 'whs', ref: w.id, cat: w.cat }); map.flyTo([w.lat, w.lng], Math.max(map.getZoom(), 6), { duration: 1 }); });
 }
 function curatedSheet(c, type) {
   const sub = type === 'tw' ? `文化部臺灣世界遺產潛力點｜${CAT[c.cat]}（標示位置為約略位置）` : `EIU 2026 全球宜居城市第 ${c.rank} 名${c.score ? `（${c.score} 分）` : ''}｜${G.ccName(c.cc)}`;
@@ -265,10 +267,12 @@ $('#searchBtn').onclick = () => searchSheet();
 function searchSheet(trip) {
   openSheet(`<h2>${trip ? '加入地點到「' + esc(trip.title) + '」' : '搜尋地點'}</h2>
     <input class="inp" id="q" placeholder="例如：京都、Angkor、太魯閣、哥本哈根" autocomplete="off">
+    ${trip ? `<button class="mappick" id="mp">🗺️ 在地圖上點選地點<small>放大地圖，點世界遺產圓點或任何位置，直接加入</small></button>
+    <label class="check mainck"><input type="checkbox" id="asMain" ${trip.spots.some(x => x.main) ? '' : 'checked'}><span>加入時設為「主要地點」（之後以它為中心規劃周邊）</span></label>` : ''}
     <div id="qr" style="margin-top:8px"></div>
     ${ONLINE ? `<button class="btn ghost" id="osm" style="width:100%;margin-top:10px">搜尋全世界任何地點（連網）</button>
     <p class="small muted">上方結果來自內建的世界遺產與精選清單，不需連網；按下「搜尋全世界」才會把關鍵字送到 OpenStreetMap。</p>` : `<p class="small muted">可搜尋內建的 ${S.whs.length} 處世界遺產、18 處臺灣潛力點、10 座宜居城市（英文或中文國名都可以）。</p>
-    <button class="btn ghost" id="pinIt" style="width:100%;margin-top:6px">在地圖上點選位置，自己加地點</button>`}`, el => {
+    ${trip ? '' : '<button class="btn ghost" id="pinIt" style="width:100%;margin-top:6px">在地圖上點選位置，自己加地點</button>'}`}`, el => {
     const q = $('#q', el), qr = $('#qr', el);
     const local = () => {
       const k = q.value.trim().toLowerCase(); if (!k) { qr.innerHTML = ''; return; }
@@ -282,6 +286,7 @@ function searchSheet(trip) {
     };
     q.oninput = local; setTimeout(() => q.focus(), 120);
     if ($('#pinIt', el)) $('#pinIt', el).onclick = () => pinMode(trip);
+    if ($('#mp', el)) $('#mp', el).onclick = () => mapPick(trip, { main: $('#asMain', el).checked });
     if ($('#osm', el)) $('#osm', el).onclick = async () => {
       if (!q.value.trim()) return toast('先輸入地名');
       qr.innerHTML = '<p class="muted small">搜尋中…</p>';
@@ -292,8 +297,9 @@ function searchSheet(trip) {
     };
     qr.addEventListener('click', e => {
       const b = e.target.closest('[data-i]'); if (!b) return; const r = qr._data[+b.dataset.i];
-      if (b.dataset.act === 'see') { closeSheet(); setTab('map'); map.flyTo([r.lat, r.lng], 9); return; }
+      if (b.dataset.act === 'see') { closeSheet(); setTab('map'); map.flyTo([r.lat, r.lng], 9, { duration: 1.2 }); return; }
       const spot = { name: r.name, lat: r.lat, lng: r.lng, type: r.type, ref: r.ref, cat: r.cat };
+      if (trip && $('#asMain', el)?.checked) spot.main = true;
       trip ? addSpot(trip, spot) : pickTrip(spot);
     });
   });
@@ -316,6 +322,178 @@ function pinMode(trip) {
         trip ? addSpot(trip, sp).then(() => { setTab('trips'); openTrip(trip.id); }) : pickTrip(sp);
       };
     });
+  });
+}
+// ---------- 地圖點選：先選主要地點，再點周邊 ----------
+let pickMarker = null, pickCircle = null;
+function mapPick(t, o = {}) {
+  closeSheet(); setTab('map');
+  S.picking = { t, main: !!o.main, around: o.around || null, n: 0 };
+  if (!S.layers.plan) { S.layers.plan = true; applyLayers(); }
+  if (o.around) {
+    const a = o.around; map.flyTo([a.lat, a.lng], 14, { duration: 1.2 });
+    pickCircle = L.circle([a.lat, a.lng], { radius: 3000, color: '#F2B544', weight: 1.5, dashArray: '4 6', fill: false, interactive: false }).addTo(map);
+  } else if (t.spots.length) map.flyToBounds(t.spots.map(s => [s.lat, s.lng]), { padding: [60, 60], maxZoom: 12, duration: 1.2 });
+  else if (map.getZoom() < 4) map.flyTo([23.7, 121], 6, { duration: 1 });
+  let bar = $('#pickbar');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'pickbar'; bar.className = 'pickbar'; document.body.appendChild(bar); }
+  bar.hidden = false; pickBar();
+}
+function pickBar() {
+  const p = S.picking, bar = $('#pickbar'); if (!p || !bar) return;
+  const what = p.around ? `「${p.around.name}」周邊` : p.main ? '主要地點' : '地點';
+  bar.innerHTML = `<span class="grow"><b>點地圖選${esc(what)}</b><small>${p.n ? `已加入 ${p.n} 個｜` : ''}放大後點圓點或任何位置</small></span>
+    ${p.around ? '' : `<button class="pk-mode" id="pkm">${p.main ? '★ 主要' : '一般'}</button>`}<button class="btn gold small" id="pkd">完成</button>`;
+  $('#pkd', bar).onclick = () => endPick(true);
+  if ($('#pkm', bar)) $('#pkm', bar).onclick = () => { p.main = !p.main; pickBar(); };
+}
+function endPick(back) {
+  const p = S.picking; if (!p) return;
+  S.picking = null; $('#pickbar') && ($('#pickbar').hidden = true);
+  if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
+  if (pickCircle) { map.removeLayer(pickCircle); pickCircle = null; }
+  closeSheet();
+  if (!back) return;
+  setTab('trips'); openTrip(p.t.id);
+  if (!p.around && p.n && p.t.spots.some(s => s.main)) setTimeout(() => aroundSheet(p.t), 250);
+}
+// 手指點不準：找畫面上手指附近（約 1 公分內）最近的景點
+function nearestAt(latlng, px = 36) {
+  const pt = map.latLngToContainerPoint(latlng), b = map.getBounds().pad(.05), out = [];
+  const push = (lat, lng, k) => { if (!b.contains([lat, lng])) return; const d = map.latLngToContainerPoint([lat, lng]).distanceTo(pt); if (d < px) out.push([d, k]); };
+  if (map.hasLayer(L_plan)) for (const t of S.trips) if (t.status !== 'done') for (const s of t.spots) if (!s.visited) push(s.lat, s.lng, { kind: 'plan', t, s });
+  if (map.hasLayer(L_mine) && S.vIdx) for (const v of S.vIdx.place.values()) push(v.s.lat, v.s.lng, { kind: 'mine', v });
+  if (map.hasLayer(L_whs)) for (const w of S.whs) push(w.lat, w.lng, { kind: 'whs', w });
+  if (map.hasLayer(L_tw)) for (const x of S.tw) push(x.lat, x.lng, { kind: 'tw', x });
+  if (map.hasLayer(L_city)) for (const c of S.cities) push(c.lat, c.lng, { kind: 'city', c });
+  out.sort((a, b) => a[0] - b[0]); return out[0]?.[1] || null;
+}
+function openHit(h) {
+  if (S.picking) {
+    if (h.kind === 'plan') return pickExisting(h.t, h.s);
+    const o = h.kind === 'whs' ? { name: wName(h.w), sub: '世界遺產｜' + h.w.ccs.map(G.ccName).join('、'), lat: h.w.lat, lng: h.w.lng, type: 'whs', ref: h.w.id, cat: h.w.cat }
+      : h.kind === 'tw' ? { name: h.x.name, sub: '臺灣潛力點', lat: h.x.lat, lng: h.x.lng, type: 'tw', ref: h.x.id, cat: h.x.cat }
+      : h.kind === 'city' ? { name: h.c.name, sub: '宜居城市', lat: h.c.lat, lng: h.c.lng, type: 'city', ref: h.c.id, cat: 'city' }
+      : { name: h.v.s.name, sub: '去過的地方', lat: h.v.s.lat, lng: h.v.s.lng, type: h.v.s.type, ref: h.v.s.ref, cat: h.v.s.cat };
+    return pickCand(o);
+  }
+  if (h.kind === 'plan') return spotSheet(h.t, h.s);
+  if (h.kind === 'mine') return h.v.trips.size > 1 ? placeSheet(h.v) : spotSheet(h.v.t, h.v.s);
+  if (h.kind === 'whs') return whsSheet(h.w);
+  if (h.kind === 'tw') return curatedSheet(h.x, 'tw');
+  if (h.kind === 'city') return curatedSheet(h.c, 'city');
+}
+function onMapPick(e) {
+  if (Date.now() - (S.hitAt || 0) < 400 || Date.now() - (S.pickHitAt || 0) < 400) return;
+  if (!S.picking && map.getZoom() < 5) return;
+  const h = nearestAt(e.latlng, S.picking ? 30 : 40);
+  if (h) return openHit(h);
+  if (!S.picking) return;
+  const { lat, lng } = e.latlng.wrap();
+  pickCand({ name: '', sub: '', lat, lng, type: 'place', cat: 'city', look: true });
+}
+function pickCand(c) {
+  const p = S.picking; if (!p) return;
+  S.pickHitAt = Date.now();
+  if (pickMarker) map.removeLayer(pickMarker);
+  pickMarker = L.marker([c.lat, c.lng], { icon: L.divIcon({ className: '', iconSize: [26, 34], iconAnchor: [13, 32], html: '<div class="pickpin"></div>' }), interactive: false }).addTo(map);
+  const cc = G.countryAt(c.lat, c.lng);
+  const dist = p.around ? G.fmtKm(G.dist(p.around, c)) : '';
+  openSheet(`<h2>${p.around ? '加入周邊地點' : p.main ? '設為主要地點' : '加入這個地點'}</h2>
+    <p class="sub" id="pcs">${esc([c.sub, cc && G.ccName(cc), dist && `離${p.around.name} ${dist}`].filter(Boolean).join('｜'))}</p>
+    <label class="f" for="pcn">地點名稱</label>
+    <input class="inp" id="pcn" value="${esc(c.name)}" placeholder="${c.look && ONLINE ? '查詢地名中…' : '例如：嵐山竹林、阿嬤推薦的拉麵店'}">
+    ${c.look && ONLINE ? '<p class="small muted" id="pch">名稱由 OpenStreetMap 依座標查出，可以自己改；只送出座標，不含你的其他資料。</p>' : ''}
+    ${p.around ? `<button class="btn seal-btn" id="pcA" style="width:100%;margin-top:12px">加入「${esc(p.around.name)}」周邊</button>`
+      : `<div class="row" style="margin-top:12px"><button class="btn ${p.main ? 'seal-btn' : 'ghost'} grow" id="pcM">★ 主要地點</button><button class="btn ${p.main ? 'ghost' : 'seal-btn'} grow" id="pcN">一般地點</button></div>`}
+    <p class="small muted" style="margin-top:10px">加入後可以繼續點下一個；全部選完按上方「完成」。</p>`, async el => {
+    const add = async main => {
+      const sp = { name: $('#pcn', el).value.trim() || '我的地點', lat: c.lat, lng: c.lng, type: c.type, ref: c.ref, cat: c.cat };
+      if (main) sp.main = true;
+      const ok = p.around ? await addAround(p.t, p.around, sp) : await addSpot(p.t, sp);
+      if (ok !== false) { p.n++; pickBar(); }
+      if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
+    };
+    if ($('#pcA', el)) $('#pcA', el).onclick = () => add(false);
+    if ($('#pcM', el)) { $('#pcM', el).onclick = () => add(true); $('#pcN', el).onclick = () => add(false); }
+    if (c.look && ONLINE) {
+      try {
+        const r = await G.reverse(c.lat, c.lng); const inp = $('#pcn', el);
+        if (inp && !inp.value) inp.value = r.name; inp && (inp.placeholder = '幫這個地點取個名字');
+        const sub = $('#pcs', el); if (sub && r.area) sub.textContent = [r.area, sub.textContent].filter(Boolean).join('｜');
+      } catch (e) { const i = $('#pcn', el); if (i) i.placeholder = '查不到地名，請自己輸入'; }
+    }
+  });
+}
+function pickExisting(t, s) {
+  S.pickHitAt = Date.now();
+  const p = S.picking;
+  if (t !== p.t) return pickCand({ name: s.name, sub: `已在「${t.title}」`, lat: s.lat, lng: s.lng, type: s.type, ref: s.ref, cat: s.cat });
+  openSheet(`<h2>${esc(s.name)}</h2><p class="sub">已在這趟行程${s.main ? '｜★ 主要地點' : ''}</p>
+    <div class="row" style="margin-top:12px"><button class="btn ${s.main ? 'ghost' : 'seal-btn'} grow" id="tm">${s.main ? '取消主要地點' : '★ 設為主要地點'}</button>
+    ${s.main ? '<button class="btn grow" id="ar">點選它的周邊</button>' : ''}</div>`, el => {
+    $('#tm', el).onclick = async () => { s.main = !s.main; await saveTrip(t); drawMine(); closeSheet(); toast(s.main ? '已設為主要地點' : '已取消主要地點'); if (s.main) { p.n++; pickBar(); } };
+    if ($('#ar', el)) $('#ar', el).onclick = () => { endPick(false); mapPick(t, { around: s }); };
+  });
+}
+// 周邊地點：排在主要地點同一天、緊接在它後面
+async function addAround(t, m, sp) {
+  if (t.spots.some(s => Math.abs(s.lat - sp.lat) < 1e-4 && Math.abs(s.lng - sp.lng) < 1e-4)) { toast('這個地點已經在行程裡了'); return false; }
+  const s = { id: uid(), visited: false, stamp: false, ...sp, day: m.day || 1, plan: m.plan || 'A', near: m.id, cc: G.countryAt(sp.lat, sp.lng) };
+  let i = t.spots.indexOf(m); while (i + 1 < t.spots.length && t.spots[i + 1].near === m.id) i++;
+  t.spots.splice(i + 1, 0, s); await saveTrip(t); drawMine(); closeSheet();
+  toast(`已加入「${m.name}」周邊`); return true;
+}
+const AROUND = [
+  ['poi', '🏞️ 景點', ['tourist_attraction'], 'poi', '景點', 90],
+  ['food', '🍜 餐廳', ['restaurant'], 'food', '餐廳', 60],
+  ['kids', '🛝 親子', ['amusement_park', 'zoo', 'aquarium', 'playground'], 'playground', '親子景點', 60],
+  ['park', '🌳 公園', ['park'], 'park', '公園', 60],
+  ['indoor', '🏛️ 室內', ['museum', 'art_gallery', 'aquarium'], 'indoor', '博物館', 90],
+  ['cafe', '☕ 咖啡', ['cafe'], 'cafe', '咖啡廳', 40]
+];
+function aroundSheet(t, mid) {
+  const mains = t.spots.filter(s => s.main);
+  if (!mains.length) return openSheet(`<h2>先選主要地點</h2><p class="sub">主要地點是這趟一定要去的地方（例如世界遺產、主題樂園）。選好後，再以它為中心找周邊的景點、餐廳和公園。</p>
+    <button class="btn seal-btn" id="go" style="width:100%;margin-top:12px">🗺️ 到地圖上點選主要地點</button>`, el => $('#go', el).onclick = () => mapPick(t, { main: true }));
+  const o = S.aroundOpt = S.aroundOpt || { km: 3, kind: 'poi' };
+  const m = mains.find(s => s.id === mid) || mains[0];
+  const kd = AROUND.find(k => k[0] === o.kind);
+  const st = S.settings, inTrip = x => t.spots.some(s => Math.abs(s.lat - x.lat) < 1e-4 && Math.abs(s.lng - x.lng) < 1e-4);
+  const built = [...S.whs.map(w => ({ name: wName(w), sub: '世界遺產', lat: w.lat, lng: w.lng, type: 'whs', ref: w.id, cat: w.cat })), ...S.tw.map(x => ({ name: x.name, sub: '臺灣潛力點', lat: x.lat, lng: x.lng, type: 'tw', ref: x.id, cat: x.cat })), ...S.cities.map(c => ({ name: c.name, sub: '宜居城市', lat: c.lat, lng: c.lng, type: 'city', ref: c.id, cat: 'city' }))]
+    .map(x => ({ ...x, d: G.dist(m, x) })).filter(x => x.d > 0.05 && x.d <= Math.max(o.km, 30) && !inTrip(x)).sort((a, b) => a.d - b.d).slice(0, 6);
+  const kids = t.spots.filter(s => s.near === m.id);
+  openSheet(`<h2>規劃周邊地點</h2><p class="sub">以主要地點為中心，找附近值得順遊的地方；加入後會排在同一天、緊接在主要地點後面。</p>
+    <label class="f">主要地點</label><div class="chips" id="am">${mains.map(s => `<button class="chip ${s === m ? 'on' : ''}" data-m="${s.id}">★ ${esc(s.name.slice(0, 14))}</button>`).join('')}</div>
+    ${kids.length ? `<p class="small muted" style="margin:6px 0 0">已排的周邊：${kids.map(k => esc(k.name)).join('、')}</p>` : ''}
+    <button class="mappick" id="amp">🗺️ 在地圖上點選「${esc(m.name.slice(0, 14))}」周邊<small>地圖會放大到它附近，點任何位置就能加入</small></button>
+    ${built.length ? `<h3>附近的世界遺產與精選地點</h3>${built.map((x, i) => `<div class="res"><span class="grow"><span class="t">${esc(x.name)}</span><br><span class="small muted">${esc(x.sub)}｜距離 ${G.fmtKm(x.d)}</span></span><button class="btn small seal-btn" data-b="${i}">加入</button></div>`).join('')}` : ''}
+    <h3>找附近的</h3>
+    <div class="chips" id="ak">${AROUND.map(k => `<button class="chip ${k[0] === o.kind ? 'on' : ''}" data-k="${k[0]}">${k[1]}</button>`).join('')}</div>
+    <div class="chips" id="ar" style="margin-top:6px">${[1, 3, 5, 10].map(v => `<button class="chip ${o.km === v ? 'on' : ''}" data-r="${v}">${v} 公里內</button>`).join('')}</div>
+    ${ONLINE ? `<p class="small muted">${st.gkey ? `用你的 Google 金鑰，只列出 ${st.minRating} 星以上、${st.minCount} 則以上評價。` : '尚未設定 Google 金鑰：先用 OpenStreetMap 列出名稱（沒有評價）。'}</p>
+      <button class="btn seal-btn" id="af" style="width:100%">搜尋${esc(kd[4])}（連網）</button>` : '<p class="small muted">點開即用版不能連網查詢，可到 Google 地圖看評價，找到後用上面的「在地圖上點選」加入。</p>'}
+    <a class="btn ghost small" style="width:100%;margin-top:8px" href="${G.gmapsSearch(kd[4], m)}" target="_blank" rel="noopener noreferrer">在 Google 地圖看${esc(kd[4])}評價</a>
+    <div id="al" style="margin-top:8px"></div>`, el => {
+    const re = () => aroundSheet(t, m.id);
+    $('#am', el).onclick = e => { const b = e.target.closest('[data-m]'); if (b) aroundSheet(t, b.dataset.m); };
+    $('#ak', el).onclick = e => { const b = e.target.closest('[data-k]'); if (b) { o.kind = b.dataset.k; re(); } };
+    $('#ar', el).onclick = e => { const b = e.target.closest('[data-r]'); if (b) { o.km = +b.dataset.r; re(); } };
+    $('#amp', el).onclick = () => mapPick(t, { around: m });
+    el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-b]'); if (b) { const x = built[+b.dataset.b]; if (await addAround(t, m, { name: x.name, lat: x.lat, lng: x.lng, type: x.type, ref: x.ref, cat: x.cat }) !== false) re(); return; }
+      const f = e.target.closest('[data-f]'); if (f) { const x = el._res[+f.dataset.f]; if (await addAround(t, m, { name: x.name, lat: x.lat, lng: x.lng, type: 'place', cat: 'city', stay: kd[5], rating: x.rating || undefined }) !== false) re(); }
+    });
+    if ($('#af', el)) $('#af', el).onclick = async () => {
+      const al = $('#al', el); al.innerHTML = '<p class="small muted">搜尋中…</p>';
+      try {
+        const r = st.gkey ? await G.googleNearby(st.gkey, m, o.km * 1000, kd[2], st.minRating, st.minCount) : await G.overpassNearby(m, o.km * 1000, kd[3]);
+        const list = r.filter(x => !inTrip(x)).slice(0, 20); el._res = list;
+        al.innerHTML = list.map((x, i) => `<div class="res"><span class="grow"><span class="t">${esc(x.name)}</span><br><span class="small muted">${x.rating ? `★ ${x.rating}（${x.count.toLocaleString()} 則）｜` : ''}距離 ${G.fmtKm(x.d)}</span></span>
+          <span class="row" style="flex-wrap:nowrap"><a class="btn ghost small" href="${x.url || G.gmapsSearch(x.name, x)}" target="_blank" rel="noopener noreferrer">看</a><button class="btn small seal-btn" data-f="${i}">加入</button></span></div>`).join('')
+          || `<p class="small muted">${o.km} 公里內沒有符合條件的${esc(kd[4])}，試試放大距離${st.gkey ? '，或到設定調低評價門檻' : ''}。</p>`;
+      } catch (err) { al.innerHTML = `<p class="small muted">查詢失敗${st.gkey ? '（請確認 Google 金鑰已啟用 Places API (New)）' : ''}，請確認網路後再試一次。</p>`; }
+    };
   });
 }
 const resRow = (r, i) => `<div class="res"><span class="grow"><span class="t">${esc(r.name)}</span><br><span class="small muted">${esc((r.sub || '').slice(0, 70))}</span></span>
@@ -434,6 +612,11 @@ function openTrip(id) {
     <button class="btn ghost small" id="ed">編輯</button></div>
     <span class="badge ${t.status}">${STATUS[t.status]}</span>
     <div class="minimap" id="mini"></div>
+    ${t.status !== 'done' ? `<div class="flow">
+      <button id="fl1"><b>1</b><span>選主要地點<small>${t.spots.filter(s => s.main).length ? `已選 ${t.spots.filter(s => s.main).length} 個` : '在地圖上點選'}</small></span></button>
+      <button id="fl2"><b>2</b><span>規劃周邊<small>${t.spots.filter(s => s.near).length ? `已排 ${t.spots.filter(s => s.near).length} 個` : '景點、餐廳、公園'}</small></span></button>
+      <button id="fl3" ${t.spots.length < 2 ? 'disabled' : ''}><b>3</b><span>排路線<small>分天、算順序</small></span></button>
+    </div>` : ''}
     <div class="tools">
       <button id="vote"><span>🗳️</span>孩子投票</button>
       <button id="elder"><span>🪪</span>長輩安心卡</button>
@@ -465,6 +648,7 @@ function openTrip(id) {
   $('#ed', pg).onclick = () => tripForm(t);
   $('#addS', pg).onclick = () => searchSheet(t);
   $('#opt', pg).onclick = () => optimizeSheet(t);
+  if ($('#fl1', pg)) { $('#fl1', pg).onclick = () => mapPick(t, { main: true }); $('#fl2', pg).onclick = () => aroundSheet(t); $('#fl3', pg).onclick = () => optimizeSheet(t); }
   $('#vote', pg).onclick = () => voteSheet(t);
   $('#elder', pg).onclick = () => elderSheet(t);
   $('#share', pg).onclick = () => publishSheet(t);
@@ -504,8 +688,8 @@ function dayHTML(t, d, ds, mem, fav) {
   const head = `<div class="day"><b>第 ${d} 天${c.mode === 'B' ? ' <span class="planb">備案</span>' : ''}</b>${ds.length ? `<a class="btn ghost small" href="${G.gmapsDir(ds)}" target="_blank" rel="noopener noreferrer">Google 導航</a>` : ''}</div>
     <div class="dayact"><button data-act="gen3" data-d="${d}" class="gen3">👪 三代同堂</button><button data-act="sch" data-d="${d}">🕘 時刻表</button><button data-act="near" data-d="${d}">📍 周邊找</button><button data-act="plan" data-d="${d}" class="${c.mode === 'B' ? 'on' : ''}">🌧️ ${c.mode === 'B' ? '用備案中' : bCount ? `備案 ${bCount}` : '備案'}</button><button data-act="split" data-d="${d}" class="${sp ? 'on' : ''}">👥 ${sp ? '分頭中' : '分頭行動'}</button><button data-act="alt" data-d="${d}">🌿 輕鬆替代</button></div>`;
   const pace = sp ? ['a', 'b'].map(g => `<p class="grp-h">${esc(GROUP(c, g))}</p>${paceHTML(groupSpots(ds, g), groupMembers(t, c, g))}`).join('') + (c.split.meetTime || c.split.meetPlace ? `<p class="meet">🤝 會合：${esc(c.split.meetTime || '')} ${esc(c.split.meetPlace || '')}</p>` : '') : paceHTML(ds, mem);
-  const list = ds.map((s, j) => `${j ? `<div class="leg">↓ 直線約 ${G.fmtKm(G.dist(ds[j - 1], s))}</div>` : ''}<div class="spot ${s.visited ? 'v' : ''}"><span class="n">${s.visited ? '✓' : j + 1}</span>
-    <span><span class="t">${esc(s.name)}${fav.has(s.id) ? ' <span class="fav">孩子最愛</span>' : ''}${sp && s.group && s.group !== 'all' ? ` <span class="grp g-${s.group}">${esc(GROUP(c, s.group))}</span>` : ''}</span><br><span class="m">${TYPE[s.type] || ''}${s.cc ? '｜' + esc(G.ccName(s.cc)) : ''}｜停留 ${Math.round(F.stayOf(s) / 6) / 10} 小時${s.rating ? `｜★ ${s.rating}` : ''}</span></span>
+  const list = ds.map((s, j) => `${j ? `<div class="leg">↓ 直線約 ${G.fmtKm(G.dist(ds[j - 1], s))}</div>` : ''}<div class="spot ${s.visited ? 'v' : ''} ${s.main ? 'main' : ''} ${s.near ? 'sub' : ''}"><span class="n">${s.visited ? '✓' : j + 1}</span>
+    <span>${s.near ? `<span class="nearof">↳ ${esc(t.spots.find(x => x.id === s.near)?.name || '主要地點')} 周邊</span>` : ''}<span class="t">${s.main ? '<span class="star">★</span>' : ''}${esc(s.name)}${fav.has(s.id) ? ' <span class="fav">孩子最愛</span>' : ''}${sp && s.group && s.group !== 'all' ? ` <span class="grp g-${s.group}">${esc(GROUP(c, s.group))}</span>` : ''}</span><br><span class="m">${TYPE[s.type] || ''}${s.cc ? '｜' + esc(G.ccName(s.cc)) : ''}｜停留 ${Math.round(F.stayOf(s) / 6) / 10} 小時${s.rating ? `｜★ ${s.rating}` : ''}</span></span>
     <button class="kebab" data-s="${s.id}" aria-label="更多">⋯</button></div>`).join('') || `<p class="small muted">${c.mode === 'B' ? '備案還沒有地點，按「周邊找」加入。' : '這天還沒有地點。'}</p>`;
   return head + pace + list;
 }
@@ -801,7 +985,7 @@ function backfillSheet() {
         ${noGps ? `<p class="small muted">有 ${noGps} 張照片沒有拍攝地點，已放進這趟相簿，但沒有對到地點。</p>` : ''}
         ${t.spots.some(s => /可改名/.test(s.name)) ? '<p class="small muted">「照片地點」可以在行程裡按「⋯」改成正確名稱。</p>' : ''}
         <div class="row" style="margin-top:14px"><button class="btn seal-btn grow" id="bdone">看地圖</button><button class="btn ghost grow" id="bmore">再補登一趟</button></div></div>`, el2 => {
-        $('#bdone', el2).onclick = () => { closeSheet(); setTab('map'); const pts = t.spots.map(s => [s.lat, s.lng]); if (pts.length) map.flyToBounds(pts, { padding: [60, 60], maxZoom: 7 }); };
+        $('#bdone', el2).onclick = () => { closeSheet(); setTab('map'); const pts = t.spots.map(s => [s.lat, s.lng]); if (pts.length) map.flyToBounds(pts, { padding: [60, 60], maxZoom: 7, duration: 1.2 }); };
         $('#bmore', el2).onclick = () => backfillSheet();
       });
       if (S.tab === 'trips') { S.tripSeg = 'done'; renderTrips(); } else if (S.tab === 'album') renderAlbum();
@@ -905,9 +1089,9 @@ function drawLabels() {
   L_labels.clearLayers();
   if (!map || map.getZoom() < 8) return;
   const b = map.getBounds().pad(.1); let n = 0;
-  const lab = (lat, lng, name, cls) => { if (n++ > 80) return; L.marker([lat, lng], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'wlabel ' + cls, html: esc(name), iconSize: null, iconAnchor: [-8, 8] }) }).addTo(L_labels); };
-  if (map.hasLayer(L_whs)) for (const w of S.whs) if (b.contains([w.lat, w.lng])) lab(w.lat, w.lng, wName(w), 'w');
-  if (map.hasLayer(L_tw)) for (const t of S.tw) if (b.contains([t.lat, t.lng])) lab(t.lat, t.lng, t.name, 't');
+  const lab = (lat, lng, name, cls, h) => { if (n++ > 80) return; L.marker([lat, lng], { interactive: true, keyboard: false, icon: L.divIcon({ className: 'wlabel ' + cls, html: esc(name), iconSize: null, iconAnchor: [-4, 14] }) }).on('click', () => { S.hitAt = Date.now(); openHit(h); }).addTo(L_labels); };
+  if (map.hasLayer(L_whs)) for (const w of S.whs) if (b.contains([w.lat, w.lng])) lab(w.lat, w.lng, wName(w), 'w', { kind: 'whs', w });
+  if (map.hasLayer(L_tw)) for (const x of S.tw) if (b.contains([x.lat, x.lng])) lab(x.lat, x.lng, x.name, 't', { kind: 'tw', x });
 }
 
 const DAYC = ['#D2453A', '#2E86AB', '#E0A526', '#3BA55C', '#8E6AC8', '#E86A92', '#1A9E8F'];
@@ -962,6 +1146,7 @@ function spotMenu(t, s) {
     <div class="row" style="margin-top:12px">
       <button class="btn ${s.visited ? 'ghost' : 'gold'} grow" id="vis">${s.visited ? '取消「去過」' : '標記去過'}</button>
       <button class="btn ghost grow" id="nr">附近推薦</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn ${s.main ? 'gold' : 'ghost'} grow" id="mn">${s.main ? '★ 主要地點（點一下取消）' : '☆ 設為主要地點'}</button>${s.main ? '<button class="btn ghost" id="arn">規劃周邊</button>' : ''}</div>
     <button class="btn ghost" id="alt" style="width:100%;margin-top:8px">🌿 找較輕鬆的替代景點</button>
     <label class="f">預計停留</label><div class="chips" id="sty">${[30, 60, 90, 120, 180, 240].map(m => `<button class="chip ${F.stayOf(s) === m ? 'on' : ''}" data-m="${m}">${m < 60 ? m + ' 分' : m / 60 + ' 小時'}</button>`).join('')}</div>
     <label class="f">放在</label><div class="chips" id="spl"><button class="chip ${(s.plan || 'A') === 'A' ? 'on' : ''}" data-p="A">主行程</button><button class="chip ${s.plan === 'B' ? 'on' : ''}" data-p="B">雨天／太累備案</button></div>
@@ -975,13 +1160,15 @@ function spotMenu(t, s) {
     $('#rnb', el).onclick = () => { const v = $('#rn', el).value.trim(); if (v) { s.name = v; done(); } };
     $('#nr', el).onclick = () => nearbySheet(t, s);
     $('#alt', el).onclick = () => altSheet(t, s);
+    $('#mn', el).onclick = () => { s.main = !s.main; done(); };
+    if ($('#arn', el)) $('#arn', el).onclick = () => aroundSheet(t, s.id);
     $('#spl', el).onclick = e => { const b = e.target.closest('[data-p]'); if (b) { s.plan = b.dataset.p; done(); } };
     if ($('#sgr', el)) $('#sgr', el).onclick = e => { const b = e.target.closest('[data-g]'); if (b) { s.group = b.dataset.g; done(); } };
     $('#sty', el).onclick = e => { const b = e.target.closest('[data-m]'); if (b) { s.stay = +b.dataset.m; done(); } };
     $('#dy', el).onclick = e => { const b = e.target.closest('[data-d]'); if (b) { s.day = +b.dataset.d; t.spots = [...t.spots.filter(x => x !== s), s]; done(); } };
     const mv = k => { const same = t.spots.filter(x => (x.day || 1) === (s.day || 1)); const i = same.indexOf(s), j = i + k; if (j < 0 || j >= same.length) return; const a = t.spots.indexOf(same[i]), b = t.spots.indexOf(same[j]); [t.spots[a], t.spots[b]] = [t.spots[b], t.spots[a]]; done(); };
     $('#up', el).onclick = () => mv(-1); $('#dn', el).onclick = () => mv(1);
-    $('#rm', el).onclick = () => { t.spots = t.spots.filter(x => x !== s); done(); };
+    $('#rm', el).onclick = () => { t.spots = t.spots.filter(x => x !== s); t.spots.forEach(x => { if (x.near === s.id) delete x.near; }); done(); };
   });
 }
 function nearbySheet(t, s) {
@@ -1038,7 +1225,7 @@ async function finishTrip(t) {
     <h2>${esc(t.title)}</h2><p class="sub">插上 ${t.spots.filter(s => s.visited).length} 面旗子${ccs.length ? '｜' + esc(ccs.join('、')) : ''}</p>
     ${!anyMarked ? '<p class="small muted">沒有逐一打勾的地點，已全部標為去過；可在行程中個別取消。</p>' : '<p class="small muted">只有打勾的地點會插旗。</p>'}
     ${after.length ? `<h2>解鎖新徽章</h2><div class="medals">${after.map(m => `<div class="medal on"><div class="m">${m.icon}</div>${esc(m.name)}</div>`).join('')}</div>` : ''}
-    <div class="row" style="margin-top:16px"><button class="btn seal-btn grow" id="sm">回地圖看足跡</button></div></div>`, el => $('#sm', el).onclick = () => { closeSheet(); setTab('map'); const pts = t.spots.filter(s => s.visited).map(s => [s.lat, s.lng]); if (pts.length) map.flyToBounds(pts, { padding: [60, 60], maxZoom: 7 }); });
+    <div class="row" style="margin-top:16px"><button class="btn seal-btn grow" id="sm">回地圖看足跡</button></div></div>`, el => $('#sm', el).onclick = () => { closeSheet(); setTab('map'); const pts = t.spots.filter(s => s.visited).map(s => [s.lat, s.lng]); if (pts.length) map.flyToBounds(pts, { padding: [60, 60], maxZoom: 7, duration: 1.2 }); });
 }
 
 // ---------- 照片 ----------
@@ -1464,6 +1651,7 @@ function introAnim() {
 }
 
 function setTab(tab) {
+  if (S.picking && tab !== 'map') endPick(false);
   S.tab = tab;
   $$('#tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab || (tab === 'settings' && b.dataset.tab === 'badges')));
   for (const k of ['trips', 'plaza', 'album', 'badges', 'settings']) $('#page-' + k).hidden = k !== tab;

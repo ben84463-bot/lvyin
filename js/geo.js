@@ -105,6 +105,14 @@ export async function searchPlaces(q) {
   const j = await getJSON(u);
   return j.map(x => ({ name: x.name || x.display_name.split(',')[0], full: x.display_name, lat: +x.lat, lng: +x.lon }));
 }
+// 地圖點選：用座標反查地名（連網，只送出座標）
+export async function reverse(lat, lng) {
+  const j = await getJSON(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=zh-TW&lat=${lat}&lon=${lng}`);
+  const a = j.address || {};
+  const name = j.name || a.tourism || a.attraction || a.amenity || a.leisure || a.road || a.suburb || a.village || a.town || a.city || (j.display_name || '').split(',')[0];
+  const area = [a.suburb || a.village || a.town, a.city || a.county, a.state].filter(Boolean).filter((v, i, x) => x.indexOf(v) === i).join('、');
+  return { name: name || '', area, full: j.display_name || '' };
+}
 export async function overpassNearby(s, radiusM, kind) {
   const F = {
     food: ['["amenity"~"^(restaurant|cafe)$"]["name"]'],
